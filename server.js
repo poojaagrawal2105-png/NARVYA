@@ -231,8 +231,12 @@ app.post('/busy-agent/result',(req,res)=>{if(!agentKey(req))return res.status(40
  busyJobs.delete(job.id);job.resolve(body.result&&typeof body.result==='object'?body.result:{ok:false,error:'BUSY laptop returned no result'});res.json({ok:1})});
 api.get('/busy-status',admin,(req,res)=>res.json({agent:agentOnline(),name:busyAgent.name||'',local:!agentOnline()}));
 app.use('/api',api);
-app.get('/r/:token.pdf',(req,res)=>{const file=receiptFiles.get(String(req.params.token||''));if(!file||!fs.existsSync(file))return res.status(404).end();res.type('application/pdf').sendFile(path.resolve(file))});
+app.use('/back/api',api);
+function sendReceiptPdf(req,res){const file=receiptFiles.get(String(req.params.token||''));if(!file||!fs.existsSync(file))return res.status(404).end();res.type('application/pdf').sendFile(path.resolve(file))}
+app.get('/r/:token.pdf',sendReceiptPdf);
+app.get('/back/r/:token.pdf',sendReceiptPdf);
 app.get(['/','/back','/staff'],(req,res)=>res.sendFile(path.join(__dirname,'public','index.html')));
+app.use('/back',express.static(path.join(__dirname,'public')));
 app.use(express.static(path.join(__dirname,'public')));
 app.use((err,req,res,next)=>{console.error(err);res.status(500).json({error:'Server error'})});
 app.listen(PORT,()=>console.log('AutoLek Route Manager on :'+PORT));
