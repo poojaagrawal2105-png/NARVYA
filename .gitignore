@@ -1,0 +1,10 @@
+node_modules/
+.env
+data/
+*.db
+*.db-wal
+*.db-shm
+*.pdf
+COMPINFO.BDS
+busy/config.json
+*.log
