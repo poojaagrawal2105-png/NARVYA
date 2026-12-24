@@ -2,7 +2,7 @@ const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>
 const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'}),istDay=s=>new Date(s).toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'}),OUTS=['Order Taken','Visited - No Order','Follow-up Required','Customer Unavailable','Shop Closed'];
 let me,tab,map,pick=[],rdate=today(),custs=[];
 const API=location.pathname.startsWith('/back')?'/back/api':'/api';
-async function api(p,o={}){const r=await fetch(API+p,{method:o.method||'GET',headers:o.body?{'Content-Type':'application/json'}:{},body:o.body?JSON.stringify(o.body):undefined});
+async function api(p,o={}){const r=await fetch(API+p,{method:o.method||'GET',credentials:'same-origin',headers:o.body?{'Content-Type':'application/json'}:{},body:o.body?JSON.stringify(o.body):undefined});
  if(r.status===401&&p!=='/login'&&p!=='/me'){me=null;render();throw new Error('Signed out')}const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Request failed');return d}
 function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>t.hidden=true,5000)}
 const gps=()=>new Promise((ok,no)=>navigator.geolocation?navigator.geolocation.getCurrentPosition(ok,e=>no(new Error(e.message)),{enableHighAccuracy:true,timeout:20000,maximumAge:0}):no(new Error('GPS not supported')));

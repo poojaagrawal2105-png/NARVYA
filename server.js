@@ -31,8 +31,8 @@ const hav=(a,b,c,d)=>{const r=x=>x*Math.PI/180,h=Math.sin(r(c-a)/2)**2+Math.cos(
 const app=express();if(PROD)app.set('trust proxy',1);
 app.use(helmet({referrerPolicy:{policy:'strict-origin-when-cross-origin'},contentSecurityPolicy:{directives:{defaultSrc:["'self'"],scriptSrc:["'self'","https://unpkg.com"],styleSrc:["'self'","'unsafe-inline'","https://unpkg.com"],imgSrc:["'self'","data:","https://*.tile.openstreetmap.org","https://unpkg.com"],connectSrc:["'self'"],'upgrade-insecure-requests':PROD?[]:null}}}));
 app.use(express.json({limit:'50kb'}));
-const cookie=(req,n)=>((req.headers.cookie||'').split(';').map(s=>s.trim().split('=')).find(p=>p[0]===n)||[])[1];
-const cookieOpts=req=>({httpOnly:true,sameSite:'strict',secure:!!req.secure,path:'/'});
+const cookie=(req,n)=>{const hit=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(n+'='));return hit?hit.slice(n.length+1):''};
+const cookieOpts=req=>({httpOnly:true,sameSite:'strict',secure:!!req.secure||String(req.headers['x-forwarded-proto']||'').split(',')[0].trim()==='https',path:'/'});
 const auth=(req,res,next)=>{try{const p=jwt.verify(cookie(req,'t')||'',SECRET);const u=db.prepare('SELECT id,name,username,role FROM users WHERE id=? AND active=1').get(p.id);if(!u)throw 0;req.user=u;next()}catch{res.status(401).json({error:'Sign in required'})}};
 const admin=(req,res,next)=>req.user.role==='admin'?next():res.status(403).json({error:'Admin only'});
 const bad=(res,m)=>res.status(400).json({error:m});
@@ -130,7 +130,8 @@ async function syncBusyParties(){const data=await loadBusyParties();if(!data.ok)
  return {...data,parties}}
 function postBusyReceipt(party,amount,narration){return runBusyJob('post-receipt.ps1',['-Party',party,'-Amount',String(amount),'-Narration',narration||''],240000)}
 function busyVchCode(v){const n=Math.trunc(Number(v));return Number.isFinite(n)&&n>0?String(n):String(v||'').trim()}
-const receiptFiles=new Map();
+const receiptDir=()=>path.resolve(path.dirname(DB_PATH),'receipts');
+function receiptFile(token){if(!/^[a-f0-9]{32}$/.test(token))return '';const file=path.join(receiptDir(),token+'.pdf');return fs.existsSync(file)?file:''}
 function receiptPdf(info){
  const lines=['BUSY RECEIPT','Company: '+(info.company||''),'Party: '+(info.party||''),'Amount: Rs. '+(info.amount||''),'Date: '+(info.date||''),'Voucher: '+(info.vch||''),'Note: '+(info.narration||'')];
  const text=lines.map((l,i)=>`BT /F1 12 Tf 40 ${740-i*22} Td (${String(l).replace(/[\\()]/g,' ')}) Tj ET`).join('\n');
@@ -149,11 +150,11 @@ function receiptPdf(info){
 async function sendBusyReceipt(vch,party,amount,narration){
  const info=await runBusyJob('send-receipt.ps1',['-Vch',busyVchCode(vch),'-Party',party||'','-Amount',String(amount||''),'-Narration',narration||''],120000);
  if(!info.ok)return {ok:false,sms:'failed',error:info.error||'BUSY receipt details were not read',phone:info.phone};
- const dir=path.resolve(path.dirname(DB_PATH),'receipts');fs.mkdirSync(dir,{recursive:true});
+ const dir=receiptDir();fs.mkdirSync(dir,{recursive:true});
  const token=require('crypto').randomBytes(16).toString('hex'),file=path.join(dir,token+'.pdf');
- fs.writeFileSync(file,receiptPdf(info));receiptFiles.set(token,file);
+ fs.writeFileSync(file,receiptPdf(info));
  let publicBase=''; try{publicBase=fs.readFileSync(path.join(path.dirname(DB_PATH),'public-url.txt'),'utf8').trim().replace(/\/$/,'')}catch{}
- const pdfUrl=(publicBase||('http://127.0.0.1:'+PORT))+'/r/'+token+'.pdf';
+ const pdfUrl=(publicBase||('http://127.0.0.1:'+PORT))+'/back/r/'+token+'.pdf';
  const amt=Number(info.amount||amount||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
  const message=`Dear '${info.party||party}' , Please find attached 'Receipt' for Rs. ${amt}. Regards, ${info.company||''} ${pdfUrl}`;
  let gateway=process.env.WA_GATEWAY||'';
@@ -165,7 +166,7 @@ async function sendBusyReceipt(vch,party,amount,narration){
   const body=await r.json().catch(()=>({}));
   if(!r.ok||body.ok===false)return {ok:false,sms:'failed',phone:info.phone,error:body.error||('WhatsApp gateway returned '+r.status)};
   return {ok:true,sms:'sent',phone:info.phone,vch:info.vch};
- }catch(e){return {ok:false,sms:'failed',phone:info.phone,error:'WhatsApp gateway is not running'}}
+ }catch(e){return {ok:false,sms:'failed',phone:info.phone,error:String(e&&e.message||'WhatsApp gateway is not running').slice(0,400)}}
 }
 function saveWhatsApp(id,sent){db.prepare('UPDATE collections SET wa_status=?,wa_error=? WHERE id=?').run(sent&&sent.sms==='sent'?'sent':'failed',sent&&sent.sms==='sent'?null:String((sent&& (sent.smsError||sent.error))||'WhatsApp not sent').slice(0,400),id)}
 api.post('/collections/:id/confirm',admin,async(req,res)=>{const row=db.prepare(`${CQ} WHERE c.id=?`).get(+req.params.id);if(!row)return bad(res,'Collection not found');
@@ -232,7 +233,7 @@ app.post('/busy-agent/result',(req,res)=>{if(!agentKey(req))return res.status(40
 api.get('/busy-status',admin,(req,res)=>res.json({agent:agentOnline(),name:busyAgent.name||'',local:!agentOnline()}));
 app.use('/api',api);
 app.use('/back/api',api);
-function sendReceiptPdf(req,res){const file=receiptFiles.get(String(req.params.token||''));if(!file||!fs.existsSync(file))return res.status(404).end();res.type('application/pdf').sendFile(path.resolve(file))}
+function sendReceiptPdf(req,res){const file=receiptFile(String(req.params.token||''));if(!file)return res.status(404).end();res.type('application/pdf').sendFile(file)}
 app.get('/r/:token.pdf',sendReceiptPdf);
 app.get('/back/r/:token.pdf',sendReceiptPdf);
 app.get(['/','/back','/staff'],(req,res)=>res.sendFile(path.join(__dirname,'public','index.html')));
